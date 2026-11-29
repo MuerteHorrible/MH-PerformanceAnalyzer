@@ -22,7 +22,7 @@ namespace MHPerformanceAnalyzer
         private const double GrowthSettleSeconds = 180.0;
         private const double SteadySeconds = 60.0;
         private const double UnloadWindowSeconds = 2.0;
-        private const string FramesHeader = "t_s,world,loading,frames,fps_avg,ms_avg,ms_p95,ms_p99,ms_max,cpu_main_ms,cpu_render_ms,gpu_ms,gc_ms,gc_collections,alloc_mb,mono_used_mb,gc_used_mb,gc_reserved_mb,total_used_mb,system_used_mb,spikes,draw_calls,batches,setpass,cam_mode,cam_x,cam_y,cam_z,cam_yaw,cam_pitch,cam_fov,cam_dist,cpu_total_max,cpu_main_max,cpu_render_max,play_s,steady\n";
+        private const string FramesHeader = "t_s,world,loading,frames,fps_avg,ms_avg,ms_p95,ms_p99,ms_max,cpu_main_ms,cpu_render_ms,gpu_ms,gc_ms,gc_collections,alloc_mb,mono_used_mb,gc_used_mb,gc_reserved_mb,total_used_mb,system_used_mb,spikes,draw_calls,batches,setpass,cam_mode,cam_x,cam_y,cam_z,cam_yaw,cam_pitch,cam_fov,cam_dist,cpu_total_max,cpu_main_max,cpu_render_max,play_s,steady,route_m\n";
 
         // Timer alignment (F1). The CPU/GPU frame timers report several frames late. Every frame's
         // reads are kept in a ring keyed by the frame that just finished; once a second the lag is
@@ -707,7 +707,8 @@ namespace MHPerformanceAnalyzer
                     .Append(Text.F(secCpuMainMax)).Append(',')
                     .Append(Text.F(secCpuRenderMax)).Append(',')
                     .Append(worldLoaded && worldLoadTime >= 0 ? Text.F(now - worldLoadTime, "0.0") : "").Append(',')
-                    .Append(worldLoaded && !secLoadingAny && (settled || now - worldLoadTime >= SteadySeconds) ? '1' : '0').Append('\n');
+                    .Append(worldLoaded && !secLoadingAny && (settled || now - worldLoadTime >= SteadySeconds) ? '1' : '0').Append(',')
+                    .Append(Benchmark.RouteMetersCsv).Append('\n');
                 writer.Append("frames.csv", sb.ToString());
             }
 

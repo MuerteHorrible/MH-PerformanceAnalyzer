@@ -44,15 +44,21 @@ namespace MHPerformanceAnalyzer
             public string map = "";
             public string startedLocal = "";
             public string endedLocal = "";
+            public string benchmark = "";      // route of a benchmark run, empty for a normal session
+            public bool benchmarkCompleted;
+            public float routeLengthM;
         }
 
-        public static string SessionInfoJson(string label, string map, DateTime started, DateTime ended) =>
+        public static string SessionInfoJson(string label, string map, DateTime started, DateTime ended, string? benchmark = null, bool completed = false, float routeLengthM = 0f) =>
             UnityEngine.JsonUtility.ToJson(new SessionInfo
             {
                 label = label ?? "",
                 map = map ?? "",
                 startedLocal = started.ToString("yyyy-MM-dd HH:mm:ss", Text.Inv),
                 endedLocal = ended.ToString("yyyy-MM-dd HH:mm:ss", Text.Inv),
+                benchmark = benchmark ?? "",
+                benchmarkCompleted = benchmark != null && completed,
+                routeLengthM = benchmark != null ? (float)Math.Round(routeLengthM) : 0f,
             }, true) + "\n";
 
         /// <summary>Every Performance Analyzer session folder in Output (name starts with a date, Performance Analyzer's system.json inside).</summary>

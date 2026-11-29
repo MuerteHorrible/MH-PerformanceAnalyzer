@@ -377,6 +377,7 @@ async function loadSession(name) {
     name, meta: s, report: s.report || null, system: s.system || null, mods: s.mods || [],
     frames: s.frames ? parseCSV(s.frames) : [], spikes: s.spikes ? parseJSONL(s.spikes) : [], timing: s.timing ? parseCSV(s.timing) : [],
     summary: s.summary || "", ai: s.ai || "",
+    bench: (s.sessionInfo || {}).benchmark || "", benchDone: !!(s.sessionInfo || {}).benchmarkCompleted,
   };
   derive(d);
   cache.set(name, d);
@@ -390,6 +391,23 @@ function spikeState(sp) {
   if (sp.saving) return "saving";
   return sp.world ? "play" : "menu";
 }
+function statsOf(d, S) {
+  const n = S.length;
+  if (!n) return null;
+  const wsum = (k) => S.reduce((a, r) => a + (r[k] ?? 0) * (r.frames || 0), 0) / Math.max(1, S.reduce((a, r) => a + (r.frames || 0), 0));
+  const avg = (k) => S.reduce((a, r) => a + (r[k] ?? 0), 0) / n;
+  const t0 = S[0].t_s, t1 = S[n - 1].t_s;
+  const playSpikes = d.spikes.filter(sp => sp._state === "play" && sp.t >= t0 - 1 && sp.t <= t1);
+  const st = {
+    seconds: n, ms: wsum("ms_avg"), p99: avg("ms_p99"), max: Math.max(...S.map(r => r.ms_max ?? 0)),
+    cpuMain: wsum("cpu_main_ms"), cpuRender: wsum("cpu_render_ms"), gpu: wsum("gpu_ms"),
+    gcPerMin: S.reduce((a, r) => a + (r.gc_collections ?? 0), 0) / n * 60, alloc: avg("alloc_mb"),
+    draw: "draw_calls" in S[0] ? avg("draw_calls") : null, spikes: playSpikes.length, spikesPerMin: playSpikes.length / (n / 60),
+    cam: S.find(r => r.cam_x != null) || null,
+  };
+  st.fps = 1000 / st.ms;
+  return st;
+}
 function derive(d) {
   const F = d.frames;
   const firstWorld = F.find(r => r.world === 1);
@@ -398,19 +416,10 @@ function derive(d) {
   for (const r of F) r._play = r.world === 1 ? (hasPlayS && r.play_s != null ? r.play_s : (d.worldStartT != null ? r.t_s - d.worldStartT : null)) : null;
   d.steadyRows = F.filter(r => ("steady" in r && r.steady != null) ? r.steady === 1 : (r.world === 1 && r.loading === 0 && r._play != null && r._play > 60));
   d.spikes.forEach(sp => { sp._state = spikeState(sp); sp._old = !("timerLagFrames" in sp); });
-  const S = d.steadyRows, n = S.length;
-  const wsum = (k) => S.reduce((a, r) => a + (r[k] ?? 0) * (r.frames || 0), 0) / Math.max(1, S.reduce((a, r) => a + (r.frames || 0), 0));
-  const avg = (k) => n ? S.reduce((a, r) => a + (r[k] ?? 0), 0) / n : null;
-  const t0 = n ? S[0].t_s : 0, t1 = n ? S[n - 1].t_s : 0;
-  const playSpikes = d.spikes.filter(sp => sp._state === "play" && n && sp.t >= t0 - 1 && sp.t <= t1);
-  d.steady = n ? {
-    seconds: n, ms: wsum("ms_avg"), p99: avg("ms_p99"), max: Math.max(...S.map(r => r.ms_max ?? 0)),
-    cpuMain: wsum("cpu_main_ms"), cpuRender: wsum("cpu_render_ms"), gpu: wsum("gpu_ms"),
-    gcPerMin: S.reduce((a, r) => a + (r.gc_collections ?? 0), 0) / n * 60, alloc: avg("alloc_mb"),
-    draw: "draw_calls" in S[0] ? avg("draw_calls") : null, spikes: playSpikes.length, spikesPerMin: playSpikes.length / (n / 60),
-    cam: S.find(r => r.cam_x != null) || null,
-  } : null;
-  if (d.steady) d.steady.fps = 1000 / d.steady.ms;
+  d.steady = statsOf(d, d.steadyRows);
+  // Benchmark runs: the rows while the camera moved along the route (route_m filled in).
+  d.routeRows = F.filter(r => r.route_m != null);
+  d.routeStats = d.bench && d.routeRows.length ? statsOf(d, d.routeRows) : null;
   d.shade = []; let st = null;
   for (const r of F) {
     const off = r.world !== 1 || r.loading === 1;
@@ -562,7 +571,7 @@ class Chart {
     }
     const step = niceStep((b - a) / Math.max(2, Math.floor(this.plotW / 100)));
     g.textAlign = "center"; g.textBaseline = "top";
-    for (let t = Math.ceil(a / step) * step; t <= b; t += step) g.fillText(fmtTime(t), this.xToPx(t), H - padB + 3);
+    for (let t = Math.ceil(a / step) * step; t <= b; t += step) g.fillText((o.xFmt || fmtTime)(t), this.xToPx(t), H - padB + 3);
     // The spike threshold: the only red line. Its label joins the direct labels below.
     const ends = [];
     if (o.threshold && o.threshold.value < ymax) {
@@ -628,7 +637,7 @@ class Chart {
       g.strokeStyle = ink; g.lineWidth = 1; g.setLineDash([]); g.globalAlpha = 0.5; g.beginPath(); g.moveTo(xx, padT); g.lineTo(xx, padT + plotH); g.stroke(); g.globalAlpha = 1;
       if (this.mouse) {
         const mk = o.markers && this.markerAt(this.mouse.x, this.mouse.y);
-        let html = fmtTime(near[xk]) + o.series.map(s => `<br>${esc(s.label)} ${fmt(near[s.key], s.dec ?? 2)}`).join("");
+        let html = (o.xFmt || fmtTime)(near[xk]) + o.series.map(s => `<br>${esc(s.label)} ${fmt(near[s.key], s.dec ?? 2)}`).join("");
         if (mk) html = `spike ${fmt(mk.sp.ms, 1)} ms, ${esc(stateLabel(mk.state))}, at ${fmtTime(mk.x)}<br>click for the record`;
         this.tip.innerHTML = html; this.tip.style.display = "block";
         const tw = this.tip.offsetWidth; let left = this.mouse.x + 14; if (left + tw > W) left = this.mouse.x - tw - 14;
@@ -697,6 +706,7 @@ function renderOverview() {
           <div>started</div><div>${esc(ses.startedLocal)}</div>
           <div>analyzer</div><div>${esc(r.analyzerVersion)}</div>
           <div>game</div><div>${esc((r.system || {}).gameVersion || "")}</div>
+          ${d.bench ? `<div>benchmark</div><div>${esc(d.bench)}, ${d.benchDone ? "completed" : "cancelled"}</div>` : ""}
         </div></div>
       </div>
     </div>`;
@@ -807,8 +817,11 @@ async function renderCompare() {
 function drawCompare(a, b) {
   const body = $("#cmpBody");
   Charts.list = Charts.list.filter(c => c.group !== "cmp");
-  const A = a.steady, B = b.steady, checks = [];
+  const byRoute = !!(a.bench && a.bench === b.bench && a.routeStats && b.routeStats);
+  const A = byRoute ? a.routeStats : a.steady, B = byRoute ? b.routeStats : b.steady, checks = [];
   if (!A || !B) { body.innerHTML = `<div class="warn-line">One of the sessions has no steady play.</div>`; return; }
+  if (byRoute) checks.push({ ok: a.benchDone && b.benchDone, k: "benchmark", t: `both ${a.bench}, lined up on distance along the route` + (a.benchDone && b.benchDone ? ", both completed" : ": one run was cancelled, so only the part both covered compares") });
+  else if (a.bench || b.bench) checks.push({ ok: false, k: "benchmark", t: "only one session is a benchmark run, so they are lined up on time since the world loaded" });
   const modsA = new Set(a.mods.map(m => m.id)), modsB = new Set(b.mods.map(m => m.id));
   const onlyA = [...modsA].filter(m => !modsB.has(m)), onlyB = [...modsB].filter(m => !modsA.has(m));
   checks.push({ ok: true, k: "mods", t: onlyA.length || onlyB.length ? `only in the last recorded session: ${onlyA.join(", ") || "none"}; only in the other: ${onlyB.join(", ") || "none"}` : "same mod set" });
@@ -818,7 +831,7 @@ function drawCompare(a, b) {
     const diff = Math.abs(A.draw - B.draw) / Math.max(A.draw, B.draw);
     checks.push({ ok: diff <= 0.05, k: "draw calls", t: diff > 0.05 ? `${fmt(A.draw, 0)} vs ${fmt(B.draw, 0)}, ${fmt(diff * 100, 0)}% apart: the views probably differ, so GPU and frame time differences may be the view, not the mods` : `${fmt(A.draw, 0)} vs ${fmt(B.draw, 0)}, match` });
   }
-  if (A.cam && B.cam) {
+  if (!byRoute && A.cam && B.cam) {
     const dist = Math.hypot(A.cam.cam_x - B.cam.cam_x, A.cam.cam_y - B.cam.cam_y, A.cam.cam_z - B.cam.cam_z);
     const dy = Math.abs(((A.cam.cam_yaw - B.cam.cam_yaw + 540) % 360) - 180);
     checks.push({ ok: !(dist > 5 || dy > 5), k: "first view", t: dist > 5 || dy > 5 ? `${fmt(dist, 1)} m apart, yaw ${fmt(dy, 1)} degrees apart` : "same" });
@@ -828,24 +841,28 @@ function drawCompare(a, b) {
   checks.push({ ok: !beyond, k: "play spikes", t: `${A.spikes} vs ${B.spikes}, ${beyond ? "difference beyond chance" : "within chance"} (limit about ${fmt(lim, 1)})` });
   const row = (k, unit, x, y, d = 2) => `<tr><td>${k}</td><td class="u">${unit}</td><td class="n">${fmt(x, d)}</td><td class="n">${fmt(y, d)}</td><td class="n">${y - x > 0 ? "+" : ""}${fmt(y - x, d)}</td></tr>`;
   body.innerHTML = `<div class="split">
-      <div><h2>Steady play <span class="unit">difference: vs. minus last recorded</span></h2>
+      <div><h2>${byRoute ? "Benchmark run" : "Steady play"} <span class="unit">${byRoute ? "while the camera moved; " : ""}difference: vs. minus last recorded</span></h2>
       <table class="fixed cmp"><colgroup><col><col style="width:78px"><col style="width:110px"><col style="width:86px"><col style="width:96px"></colgroup><thead><tr><th>metric</th><th></th><th class="n">last recorded</th><th class="n">vs.</th><th class="n">difference</th></tr></thead><tbody>
       ${row("frame time", "ms", A.ms, B.ms)}${row("frame rate", "fps", A.fps, B.fps, 1)}${row("p99, mean of seconds", "ms", A.p99, B.p99)}${row("cpu_main_ms", "ms", A.cpuMain, B.cpuMain)}${row("cpu_render_ms", "ms", A.cpuRender, B.cpuRender)}
       ${row("gpu_ms", "ms", A.gpu, B.gpu)}${row("garbage collections", "per min", A.gcPerMin, B.gcPerMin, 1)}${row("alloc_mb", "MB/s", A.alloc, B.alloc)}${row("draw_calls", "per frame", A.draw, B.draw, 0)}
-      ${row("play spikes", "per min", A.spikesPerMin, B.spikesPerMin)}${row("steady time", "min", A.seconds / 60, B.seconds / 60, 1)}</tbody></table></div>
+      ${row("play spikes", "per min", A.spikesPerMin, B.spikesPerMin)}${row(byRoute ? "run time" : "steady time", "min", A.seconds / 60, B.seconds / 60, 1)}</tbody></table></div>
       <div><h2>Checks</h2><div class="kv">${checks.map(c => `<div>${esc(c.k)}</div><div class="${c.ok ? "" : "breach"}">${esc(c.t)}</div>`).join("")}</div></div>
     </div><div id="cmpCharts" style="margin-top:18px"></div>`;
   const pts = new Map();
-  const add = (d, tag) => d.frames.forEach(r => { if (r._play == null || r.world !== 1) return; const k = Math.round(r._play); const o = pts.get(k) || { x: k }; o["ms" + tag] = r.ms_avg; o["main" + tag] = r.cpu_main_ms; o["gpu" + tag] = r.gpu_ms; o["max" + tag] = r.ms_max; o["load" + tag] = r.loading; pts.set(k, o); });
+  // Time since the world loaded, or for two runs of one benchmark: 50 m steps along the route, in km.
+  const keyOf = r => byRoute ? (r.route_m == null ? null : Math.round(r.route_m / 50)) : (r._play == null || r.world !== 1 ? null : Math.round(r._play));
+  const xOf = k => byRoute ? k * 0.05 : k;
+  const add = (d, tag) => d.frames.forEach(r => { const k = keyOf(r); if (k == null) return; const o = pts.get(k) || { x: xOf(k) }; o["ms" + tag] = r.ms_avg; o["main" + tag] = r.cpu_main_ms; o["gpu" + tag] = r.gpu_ms; o["max" + tag] = r.ms_max; o["load" + tag] = r.loading; pts.set(k, o); });
+  const xFmt = byRoute ? (v => fmt(v, v < 10 ? 1 : 0) + " km") : fmtTime;
   add(a, "A"); add(b, "B");
   const data = [...pts.values()].sort((x, y) => x.x - y.x);
   if (data.length < 2) return;
   const dom = [data[0].x, data[data.length - 1].x], host = $("#cmpCharts");
   const shade = []; let st = null;
-  for (const r of data) { const off = r.loadA === 1 || r.loadB === 1; if (off && st == null) st = r.x - 1; if (!off && st != null) { shade.push([st, r.x]); st = null; } }
-  new Chart(host, { data, xKey: "x", xDomain: dom, group: "cmp", shade, threshold: { value: SPIKE_LIMIT, label: "33.3 ms" }, title: "ms_avg and ms_max", unit: "ms per frame, x: time since world load", desc: "Average and worst frame time per second for both sessions, lined up on time since each world loaded.", height: 180,
+  if (!byRoute) for (const r of data) { const off = r.loadA === 1 || r.loadB === 1; if (off && st == null) st = r.x - 1; if (!off && st != null) { shade.push([st, r.x]); st = null; } }
+  new Chart(host, { data, xKey: "x", xDomain: dom, group: "cmp", shade, threshold: { value: SPIKE_LIMIT, label: "33.3 ms" }, xFmt, title: "ms_avg and ms_max", unit: byRoute ? "ms per frame, x: km along the route" : "ms per frame, x: time since world load", desc: byRoute ? "Average and worst frame time for both runs at the same place on the route." : "Average and worst frame time per second for both sessions, lined up on time since each world loaded.", height: 180,
     series: [{ key: "msA", label: "last avg", weight: 2, c: 0 }, { key: "msB", label: "vs. avg", weight: 2, dash: [5, 3], c: 0 }, { key: "maxA", label: "last max", weight: 1, dim: true, clip: true, c: 1 }, { key: "maxB", label: "vs. max", weight: 1, dim: true, dash: [5, 3], clip: true, c: 1 }] });
-  new Chart(host, { data, xKey: "x", xDomain: dom, group: "cmp", shade, title: "cpu_main_ms and gpu_ms", unit: "ms per frame", desc: "CPU main thread and GPU time per frame for both sessions.", height: 160,
+  new Chart(host, { data, xKey: "x", xDomain: dom, group: "cmp", shade, xFmt, title: "cpu_main_ms and gpu_ms", unit: "ms per frame", desc: "CPU main thread and GPU time per frame for both sessions.", height: 160,
     series: [{ key: "mainA", label: "last main", weight: 2, c: 0 }, { key: "mainB", label: "vs. main", weight: 2, dash: [5, 3], c: 0 }, { key: "gpuA", label: "last GPU", weight: 1.2, c: 2 }, { key: "gpuB", label: "vs. GPU", weight: 1.2, dash: [5, 3], c: 2 }] });
   Charts.redrawAll();
 }

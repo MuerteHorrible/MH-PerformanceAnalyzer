@@ -183,7 +183,11 @@ namespace MHPerformanceAnalyzer
             {
                 Add(list, "info", "not-timed", "DLL mods with nothing Performance Analyzer can time: " + string.Join(", ", r.timing.dllModsNothingToTime) + ".");
             }
-            if (r.view.seconds > 0 && !r.view.stable)
+            if (r.session.benchmark.Length > 0)
+            {
+                Add(list, "info", "view", "Benchmark run: the camera flew a fixed route along the main line, so the scenery is the same in every run. Compare two runs in Session comparison, where they line up by distance along the route.");
+            }
+            else if (r.view.seconds > 0 && !r.view.stable)
             {
                 Add(list, "info", "view", "The camera moved during the session. Fine for a play test; for an A/B comparison load a save with a fixed view and do not touch anything.");
             }

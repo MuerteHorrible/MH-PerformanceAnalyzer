@@ -10,6 +10,7 @@ Source code of **MH Performance Analyzer**, a Railroader mod that records frame 
 - **What is recorded:** `src/Inventory.cs` (system and mod list), `src/GameSettings.cs` (the game's graphics settings) and `src/GameContext.cs` (camera, cars, game time). No CPU or GPU model, resolution, operating system, user name, computer name, file paths or save names.
 - **No network, no processes:** there is no networking or process code anywhere. Search for `System.Net`, `WebRequest`, `UnityWebRequest`, `Process` or `Socket` to check.
 - **Timing:** `src/Timing.cs` and `src/Instrumenter.cs` add one Harmony prefix and finalizer pair to the methods they time. No generated code.
+- **Benchmark run:** `src/Benchmark.cs` moves the game's own fly camera along a track route built with the game's route search, through one Harmony prefix that exists only while a run is going. It changes nothing else: no pausing, no time, weather, trains or save data.
 
 ## Check that the release matches this source
 
@@ -22,6 +23,7 @@ The build is deterministic, so building this source gives a byte-identical DLL.
 | Version | MHPerformanceAnalyzer.dll SHA-256 |
 |---|---|
 | 1.0.0 | `C88B9EF546805E1F1088F1EFC297752898264EFAE157C20097A60ACBE0036AB5` |
+| 1.1.0 | `AA272EE9ACC10B5D9F8056B3025FA2221E03C7C0DFFEFAEFFAC00067215C021B` |
 
 `0Harmony.dll` in the zip is the unchanged Lib.Harmony 2.4.3 from NuGet.
 

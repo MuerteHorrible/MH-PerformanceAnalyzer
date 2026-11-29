@@ -62,6 +62,10 @@ namespace MHPerformanceAnalyzer
             r.session.worldLoads = worldLoads;
             r.session.startedInLoadedWorld = settled;
             r.session.perModTiming = instr != null;
+            r.session.benchmark = Benchmark.SessionRoute ?? "";
+            r.session.benchmarkCompleted = Benchmark.SessionRoute != null && Benchmark.SessionCompleted;
+            r.session.routeLengthM = Benchmark.SessionRoute != null ? (float)R(Benchmark.RouteLengthM, 0) : 0f;
+            r.session.benchmarkSpeedMps = Benchmark.SessionRoute != null ? Benchmark.SpeedMps : 0;
 
             Inventory.FillSystem(r.system);
             r.gameSettings = GameSettings.Read();

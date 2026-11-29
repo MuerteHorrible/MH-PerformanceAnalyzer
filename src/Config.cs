@@ -14,6 +14,7 @@ namespace MHPerformanceAnalyzer
         public bool perModTiming = true;
         public float memorySampleSeconds = 1f;
         public int keepSessions = 10;
+        public int benchmarkKm = 5; // 5, 10 or 0 (the full route to Bryson)
         public string[] excludeOwners = new string[0];
         public string[] excludeMethods = new string[0];
         public string[] focusMods = new string[0];
@@ -65,6 +66,7 @@ namespace MHPerformanceAnalyzer
             spikeCooldownMs = Mathf.Max(0f, spikeCooldownMs);
             memorySampleSeconds = Mathf.Clamp(memorySampleSeconds, 0.25f, 60f);
             keepSessions = Math.Max(1, keepSessions);
+            if (benchmarkKm != 5 && benchmarkKm != 10 && benchmarkKm != 0) benchmarkKm = 5;
             maxCallsPerFrame = Math.Max(1, maxCallsPerFrame);
             excludeOwners ??= new string[0];
             excludeMethods ??= new string[0];

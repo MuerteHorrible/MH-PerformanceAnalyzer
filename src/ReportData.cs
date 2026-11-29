@@ -49,6 +49,10 @@ namespace MHPerformanceAnalyzer
             public int worldLoads;
             public bool startedInLoadedWorld;
             public bool perModTiming;
+            public string benchmark = "";   // route of a benchmark run, empty for a normal session
+            public bool benchmarkCompleted;
+            public float routeLengthM;
+            public float benchmarkSpeedMps;
         }
 
         [Serializable]

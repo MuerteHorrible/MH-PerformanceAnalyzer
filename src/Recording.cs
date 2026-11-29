@@ -29,6 +29,7 @@ namespace MHPerformanceAnalyzer
 
         public static Config Settings { get; private set; } = new Config();
         public static bool IsRecording => recorder != null;
+        public static bool WorldLoaded => worldLoaded;
         public static DateTime StartedLocal => startedLocal;
 
         /// <summary>Name of the last finished session folder inside Output, or null.</summary>
@@ -45,6 +46,7 @@ namespace MHPerformanceAnalyzer
         /// <summary>Called when the mod unloads: stops recording and removes the settings section.</summary>
         public static void Shutdown()
         {
+            Benchmark.Cancel("the mod unloaded");
             Stop();
             SettingsPanel.Remove();
         }
@@ -197,7 +199,7 @@ namespace MHPerformanceAnalyzer
                 rec?.Dispose();
                 if (w != null)
                 {
-                    w.Replace(SessionFolders.SessionInfoFile, SessionFolders.SessionInfoJson(Settings.sessionLabel, MapName(), startedLocal, DateTime.Now));
+                    w.Replace(SessionFolders.SessionInfoFile, SessionFolders.SessionInfoJson(Settings.sessionLabel, MapName(), startedLocal, DateTime.Now, Benchmark.SessionRoute, Benchmark.SessionCompleted, Benchmark.RouteLengthM));
                     w.Dispose();
                     LastSessionFolder = w.FolderName;
                     if (finalName != w.FolderName)
@@ -247,6 +249,7 @@ namespace MHPerformanceAnalyzer
 
         public static void OnWorldUnload()
         {
+            Benchmark.OnWorldUnload();
             worldLoaded = false;
             try
             {

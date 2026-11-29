@@ -113,7 +113,8 @@ namespace MHPerformanceAnalyzer
 
         public static string SessionLine(ReportData r) =>
             $"{r.session.name} | map {r.session.map} | {F(r.session.durationMinutes, 1)} min | Performance Analyzer {r.analyzerVersion} | game {r.system.gameVersion}" +
-            (r.session.label.Length > 0 ? " | label: " + Esc(r.session.label) : "");
+            (r.session.label.Length > 0 ? " | label: " + Esc(r.session.label) : "") +
+            (r.session.benchmark.Length > 0 ? $" | benchmark run {r.session.benchmark}, {F(r.session.routeLengthM / 1000f, 1)} km at {F(r.session.benchmarkSpeedMps * 3.6f, 0)} km/h, {(r.session.benchmarkCompleted ? "completed" : "cancelled")}" : "");
 
         public static string SystemLine(ReportData r) =>
             $"{r.system.cpuThreads} CPU threads, {r.system.gpuMemoryMB} MB video memory ({r.system.graphicsApi}), {r.system.ramMB} MB RAM, " +

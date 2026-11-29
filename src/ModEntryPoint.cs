@@ -11,7 +11,7 @@ namespace MHPerformanceAnalyzer
     /// </summary>
     public sealed class ModEntryPoint : IModEntryPoint, IWorldLifecycle
     {
-        public const string Version = "1.0.0";
+        public const string Version = "1.1.0";
 
         internal static IModLogger? Log { get; private set; }
 
@@ -28,6 +28,7 @@ namespace MHPerformanceAnalyzer
                 Timing.Reset();
                 SaveHook.Reset();
                 RelayTiming.Reset();
+                Benchmark.Reset();
 
                 // Everything Performance Analyzer reads or writes is inside <mod folder>\Output (see OutputStore).
                 var store = new OutputStore(context.ModDirectory);
