@@ -61,9 +61,18 @@ namespace MHPerformanceAnalyzer
             File.WriteAllText(temp, text);
             if (File.Exists(path))
             {
-                File.Delete(path);
+                File.Replace(temp, path, null);
             }
-            File.Move(temp, path);
+            else
+            {
+                File.Move(temp, path);
+            }
+        }
+
+        /// <summary>Copies a file inside Output, overwriting the target (used to keep an unreadable settings file).</summary>
+        public void CopyFile(string fromRelative, string toRelative)
+        {
+            File.Copy(Resolve(fromRelative), Resolve(toRelative), true);
         }
 
         public void AppendText(string relative, string text)

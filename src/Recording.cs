@@ -236,6 +236,7 @@ namespace MHPerformanceAnalyzer
         public static void OnWorldLoad()
         {
             worldLoaded = true;
+            Config.FlushConsoleLine();
             try
             {
                 recorder?.OnWorldLoad(alreadySettled: false);

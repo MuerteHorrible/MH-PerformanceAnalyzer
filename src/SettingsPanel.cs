@@ -23,13 +23,10 @@ namespace MHPerformanceAnalyzer
         private const string HarmonyId = "mh.performance-analyzer.settings";
         private const string SlotKey = "ashenmare.preferences-mods.v1";
         private const string TabId = "ashenmare.mods";
-        private const float LabelWidth = 146f;
-        private const float TallRowHeight = 44f;
 
         private static Harmony? harmony;
         private static Action<UIPanelBuilder>? mine;
         private static readonly UIState<bool> Expanded = new UIState<bool>(false);
-        private static readonly UIState<bool> AdvancedExpanded = new UIState<bool>(false);
         private static bool loggedError;
 
         public static void Register()
@@ -164,148 +161,81 @@ namespace MHPerformanceAnalyzer
         private static void Content(UIPanelBuilder b)
         {
             Config s = Recording.Settings;
+            const string apply = " Used from the next Start.";
 
-            // Recording: status, the three buttons and the label for the next session.
+            // Recording: status, the actions and the label for the next session. The card is the mod's only window.
             b.AddLabel(() => "<style=Footnote>" + Recording.StatusText() + "</style>", UIPanelBuilder.Frequency.Periodic);
-            b.ButtonStrip(row =>
+            PrefsUi.Button(b, "Recording", Recording.IsRecording ? "Stop recording" : "Start recording", () =>
             {
-                row.AddButton(Recording.IsRecording ? "Stop recording" : "Start recording", () =>
-                {
-                    if (Recording.IsRecording) Recording.Stop(); else Recording.Start();
-                    b.Rebuild();
-                });
-                row.AddButton("Open report", () => Recording.OpenReport());
-                row.AddButton("Open Output folder", () => Recording.OpenOutputFolder());
-            });
-            Tip(Field(b, "Session label", b.AddInputField(s.sessionLabel, text =>
+                if (Recording.IsRecording) Recording.Stop(); else Recording.Start();
+                b.Rebuild();
+            }, "Starts or stops a recording session. Stopping writes the session and updates the report.");
+            PrefsUi.Button(b, "Report", "Open report", () => Recording.OpenReport(),
+                "Opens the newest report in your browser. It works offline.");
+            PrefsUi.Button(b, "Output folder", "Open folder", () => Recording.OpenOutputFolder(),
+                "Opens the Output folder, which holds the sessions, the report and settings.json.");
+            PrefsUi.Text(b, "Session label", s.sessionLabel, text =>
             {
                 s.sessionLabel = text.Trim();
                 Recording.SaveSettings();
-            }, "optional, for example: Seasons off", 60)), "Session label",
-                "Added to the session's folder name when recording stops, so you can find it again. Labelled sessions are never deleted automatically.");
+            }, "optional, for example Seasons off", 60,
+                "Added to the session's folder name when recording stops, so you can find it again. Labelled sessions are never deleted automatically. Default: empty.");
 
             // Benchmark run.
-            b.Spacer(12f);
+            PrefsUi.Group(b, "Benchmark");
             int lengthIndex = Math.Max(0, Array.IndexOf(Benchmark.Lengths, s.benchmarkKm));
-            Tip(Field(b, "Benchmark length", b.AddDropdown(new List<string> { "5 km, about 3 min", "10 km, about 6 min", "Sylva to Bryson, 28 km, about 16 min" }, lengthIndex, i =>
+            PrefsUi.Choice(b, "Length", new List<string> { "5 km", "10 km", "Full route, 28 km" }, lengthIndex, i =>
             {
                 s.benchmarkKm = Benchmark.Lengths[Math.Max(0, Math.Min(i, Benchmark.Lengths.Length - 1))];
                 Recording.SaveSettings();
                 b.Rebuild();
-            })), "Benchmark length",
-                "A benchmark run flies the camera along the main line from Sylva towards Bryson at 108 km/h, 40 m above the track, while it records. Every run of the same length sees the same scenery, so two runs compare fairly in Session comparison. Longer runs catch more spikes, so their comparisons are more reliable.");
-            b.ButtonStrip(row =>
+            }, "The camera flies from Sylva towards Bryson at 108 km/h, 40 m above the track: 5 km takes about 3 min, 10 km about 6 min, the full route to Bryson about 16 min. Runs of the same length compare fairly; longer runs are more reliable. Default: 5 km.");
+            PrefsUi.Button(b, "Run", Benchmark.IsActive ? "Cancel benchmark" : "Run benchmark", () =>
             {
-                row.AddButton(Benchmark.IsActive ? "Cancel benchmark" : "Run benchmark", () =>
-                {
-                    if (Benchmark.IsActive) Benchmark.Cancel("cancelled from the settings"); else Benchmark.Request();
-                    b.Rebuild();
-                }).Tooltip("Run benchmark", "Starts once you close the menus. Moving the camera, switching camera or pressing Esc cancels it and gives the camera back.");
-            });
+                if (Benchmark.IsActive) Benchmark.Cancel("cancelled from the settings"); else Benchmark.Request();
+                b.Rebuild();
+            }, "Starts once you close the menus and records while it flies. Moving the camera, switching camera or pressing Esc cancels it and gives the camera back.");
             b.AddLabel(() => "<style=Footnote>" + (Benchmark.Status.Length > 0 ? Benchmark.Status : "No benchmark run yet.") + "</style>", UIPanelBuilder.Frequency.Periodic);
 
-            // Everything else, folded away.
-            b.Spacer(12f);
-            b.AddExpandable("Recording settings (used from the next Start)", AdvancedExpanded, a =>
-            {
-                Tip(Field(a, "Per-mod timing", a.AddToggle(() => s.perModTiming, x => { s.perModTiming = x; Recording.SaveSettings(); })),
-                    "Per-mod timing", "Times other mods' code on the main thread (on by default). Off: frame times only.");
-                TextList(a, "Only time these mods", s.focusMods, x => s.focusMods = x, "empty: every mod",
-                    "Mod ids, comma separated. Empty times every mod.");
-                TextList(a, "Never time these mods", s.excludeOwners, x => s.excludeOwners = x, "none",
-                    "Mod ids or Harmony ids, comma separated.");
-                TextList(a, "Never time these methods", s.excludeMethods, x => s.excludeMethods = x, "none",
-                    "Namespace.Type.Method, comma separated.");
-                Slider(a, "Calls per frame limit", () => s.maxCallsPerFrame, x => s.maxCallsPerFrame = Mathf.RoundToInt(x), 10f, 10f, 2000f, v => $"{v:0}",
-                    "A method called more often than this per frame stops being timed, to keep the cost low (default 200).");
-                a.Spacer(8f);
-                Slider(a, "Spike threshold", () => s.spikeThresholdMs, x => s.spikeThresholdMs = x, 0.1f, 10f, 100f, v => $"{v:0.0} ms",
-                    "A frame longer than this is a spike (default 33.3 ms, one frame at 30 fps).");
-                Slider(a, "Spike multiplier", () => s.spikeMultiplier, x => s.spikeMultiplier = x, 0.5f, 1.5f, 10f, v => $"x {v:0.0}",
-                    "Or longer than this times the recent median frame, whichever is larger (default x 3.0).");
-                Slider(a, "Spike cooldown", () => s.spikeCooldownMs, x => s.spikeCooldownMs = x, 50f, 100f, 3000f, v => $"{v:0} ms",
-                    "Slow frames within this time count as one hitch (default 500 ms).");
-                a.Spacer(8f);
-                Slider(a, "Memory sample", () => s.memorySampleSeconds, x => s.memorySampleSeconds = x, 0.25f, 0.25f, 10f, v => $"{v:0.00} s",
-                    "How often memory is read (default 1 s).");
-                Slider(a, "Sessions to keep", () => s.keepSessions, x => s.keepSessions = Mathf.RoundToInt(x), 1f, 1f, 100f, v => $"{v:0}",
-                    "Older unlabelled sessions are deleted when a new one starts (default 10). Labelled sessions are always kept.");
-                a.ButtonStrip(row => row.AddButton("Reset to defaults", () =>
-                {
-                    Recording.ResetSettings();
-                    b.Rebuild();
-                }));
-            }, ExpandableStyle.Label);
-            b.Spacer(16f);
+            // Recording settings.
+            PrefsUi.Group(b, "Recording settings");
+            PrefsUi.Toggle(b, "Per-mod timing", () => s.perModTiming, x => { s.perModTiming = x; Recording.SaveSettings(); },
+                "Times other mods' code on the main thread. Off: frame times only." + apply + " Default: on.");
+            TextList(b, "Only these mods", s.focusMods, x => s.focusMods = x, "empty: every mod",
+                "Only these mods are timed: mod ids, comma separated. Empty times every mod." + apply + " Default: empty.");
+            TextList(b, "Skip mods", s.excludeOwners, x => s.excludeOwners = x, "for example mh/lights",
+                "Mods never timed: mod ids or Harmony ids, comma separated." + apply + " Default: none.");
+            TextList(b, "Skip methods", s.excludeMethods, x => s.excludeMethods = x, "for example Namespace.Type.Method",
+                "Methods never timed: Namespace.Type.Method, comma separated." + apply + " Default: none.");
+            Slider(b, "Calls per frame", () => s.maxCallsPerFrame, x => s.maxCallsPerFrame = Mathf.RoundToInt(x), 10f, 10f, 2000f, v => $"{v:0} calls",
+                "A method called more often than this per frame stops being timed, to keep the cost low." + apply + " Default: 200 calls.");
+            Slider(b, "Spike threshold", () => s.spikeThresholdMs, x => s.spikeThresholdMs = x, 0.1f, 10f, 100f, v => $"{v:0.0} ms",
+                "A frame longer than this is a spike (one frame at 30 fps is 33.3 ms)." + apply + " Default: 33.3 ms.");
+            Slider(b, "Spike multiplier", () => s.spikeMultiplier, x => s.spikeMultiplier = x, 0.5f, 1.5f, 10f, v => $"x {v:0.0}",
+                "Or longer than this times the recent median frame, whichever is larger." + apply + " Default: x 3.0.");
+            Slider(b, "Spike cooldown", () => s.spikeCooldownMs, x => s.spikeCooldownMs = x, 50f, 100f, 3000f, v => $"{v:0} ms",
+                "Slow frames within this time count as one hitch." + apply + " Default: 500 ms.");
+            Slider(b, "Memory sample", () => s.memorySampleSeconds, x => s.memorySampleSeconds = x, 0.25f, 0.25f, 10f, v => $"{v:0.00} s",
+                "How often memory is read." + apply + " Default: 1 s.");
+            Slider(b, "Sessions to keep", () => s.keepSessions, x => s.keepSessions = Mathf.RoundToInt(x), 1f, 1f, 100f, v => $"{v:0} sessions",
+                "Older unlabelled sessions are deleted when a new one starts. Labelled sessions are always kept. Default: 10 sessions.");
+            PrefsUi.Note(b, "Recording settings are used from the next Start.");
+
+            PrefsUi.End(b, () => Recording.ResetSettings(), "MH Performance Analyzer");
         }
 
         private static void Slider(UIPanelBuilder b, string label, Func<float> get, Action<float> set, float step, float min, float max, Func<float, string> text, string tip)
         {
-            Tip(Field(b, label, b.AddSliderQuantized(get, () => text(get()), set, step, min, max, _ => Recording.SaveSettings())), label, tip);
+            PrefsUi.Slider(b, label, get, text, set, x => { set(x); Recording.SaveSettings(); }, step, min, max, tip);
         }
 
         private static void TextList(UIPanelBuilder b, string label, string[] current, Action<string[]> set, string placeholder, string tip)
         {
-            Tip(Field(b, label, b.AddInputField(string.Join(", ", current), text =>
+            PrefsUi.Text(b, label, string.Join(", ", current), text =>
             {
                 set(text.Split(',').Select(x => x.Trim()).Where(x => x.Length > 0).Distinct().ToArray());
                 Recording.SaveSettings();
-            }, placeholder, 400)), label, tip);
-        }
-
-        /// <summary>The explanation of a row, shown when the pointer is over it (like the game's own settings).</summary>
-        private static void Tip(IConfigurableElement? field, string title, string text)
-        {
-            try
-            {
-                field?.RectTransform.Tooltip(title, text);
-            }
-            catch (Exception ex)
-            {
-                LogOnce(ex, "Could not add a settings tooltip.");
-            }
-        }
-
-        /// <summary>A field whose label wraps onto two lines at full size instead of shrinking (same fix as the other MH mods).</summary>
-        private static IConfigurableElement Field(UIPanelBuilder b, string label, RectTransform control)
-        {
-            IConfigurableElement field = b.AddField(label, control);
-            try
-            {
-                TMP_Text? text = field.RectTransform.Find("Label")?.GetComponent<TMP_Text>();
-                if (text == null)
-                {
-                    return field;
-                }
-                float size = text.fontSizeMax;
-                text.enableAutoSizing = false;
-                text.fontSize = size;
-                text.textWrappingMode = TextWrappingModes.Normal;
-                text.overflowMode = TextOverflowModes.Overflow;
-                string shown = (text.fontStyle & FontStyles.UpperCase) != 0 ? label.ToUpperInvariant() : label;
-                if (text.GetPreferredValues(shown, LabelWidth, 0f).y <= size * 1.6f)
-                {
-                    return field;
-                }
-                text.margin = new Vector4(0f, 4f, 0f, 4f);
-                text.verticalAlignment = VerticalAlignmentOptions.Middle;
-                text.rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, TallRowHeight);
-                var group = field.RectTransform.GetComponent<LayoutGroup>();
-                if (group != null)
-                {
-                    group.childAlignment = TextAnchor.MiddleLeft;
-                }
-                var element = field.RectTransform.GetComponent<LayoutElement>();
-                if (element != null)
-                {
-                    element.minHeight = Math.Max(element.minHeight, TallRowHeight);
-                }
-            }
-            catch (Exception ex)
-            {
-                LogOnce(ex, "Could not adjust a settings label.");
-            }
-            return field;
+            }, placeholder, 400, tip);
         }
 
         private static void LogOnce(Exception ex, string message)
