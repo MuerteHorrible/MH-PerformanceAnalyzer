@@ -18,6 +18,10 @@ namespace MHPerformanceAnalyzer
         public const string SessionFile = "report.html";
         private const string Placeholder = "/*ANALYZER_DATA*/null";
         private const int MaxSessionsInIndex = 30;
+        // index.html stays small enough to build at Stop or quit and to open (MH-502): only the newest session carries
+        // its per-method timing (older ones point to their own report.html), and older sessions stop being added once
+        // the data passes this many characters.
+        private const int MaxIndexChars = 16 * 1024 * 1024;
 
         private static string? template;
 
@@ -38,7 +42,7 @@ namespace MHPerformanceAnalyzer
 
         public static void WriteSessionReport(OutputStore store, string folder)
         {
-            string? data = SessionJson(store, folder);
+            string? data = SessionJson(store, folder, withTiming: true);
             if (data != null)
             {
                 store.WriteText(folder + "\\" + SessionFile, Page("[" + data + "]"));
@@ -51,16 +55,22 @@ namespace MHPerformanceAnalyzer
             folders.Sort(StringComparer.Ordinal);
             folders.Reverse(); // Newest first.
             var parts = new List<string>();
+            long chars = 0;
             foreach (string folder in folders)
             {
                 if (parts.Count >= MaxSessionsInIndex)
                 {
                     break;
                 }
-                string? data = SessionJson(store, folder);
+                string? data = SessionJson(store, folder, withTiming: parts.Count == 0);
                 if (data != null)
                 {
+                    if (parts.Count > 0 && chars + data.Length > MaxIndexChars)
+                    {
+                        break;
+                    }
                     parts.Add(data);
+                    chars += data.Length;
                 }
             }
             store.WriteText(IndexFile, Page("[" + string.Join(",", parts) + "]"));
@@ -77,7 +87,7 @@ namespace MHPerformanceAnalyzer
         /// One session as a JSON object, or null when it has no per-second data. A session without report.json
         /// (recorded by an earlier version, or interrupted) is still included, so it can be charted and compared.
         /// </summary>
-        private static string? SessionJson(OutputStore store, string folder)
+        private static string? SessionJson(OutputStore store, string folder, bool withTiming)
         {
             string? frames = store.ReadText(folder + "\\frames.csv");
             if (frames == null)
@@ -92,7 +102,14 @@ namespace MHPerformanceAnalyzer
             sb.Append(",\"mods\":").Append(RawOrNull(store.ReadText(folder + "\\mods.json")));
             sb.Append(",\"frames\":").Append(Text.Json(frames));
             sb.Append(",\"spikes\":").Append(Text.Json(store.ReadText(folder + "\\spikes.jsonl")));
-            sb.Append(",\"timing\":").Append(Text.Json(store.ReadText(folder + "\\mod-timing.csv")));
+            if (withTiming)
+            {
+                sb.Append(",\"timing\":").Append(Text.Json(store.ReadText(folder + "\\mod-timing.csv")));
+            }
+            else
+            {
+                sb.Append(",\"timing\":null,\"timingOmitted\":true");
+            }
             sb.Append(",\"summary\":").Append(Text.Json(store.ReadText(folder + "\\summary.md")));
             sb.Append(",\"ai\":").Append(Text.Json(store.ReadText(folder + "\\ai-report.md")));
             sb.Append('}');

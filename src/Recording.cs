@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using Game;
 using HarmonyLib;
 using Railroader.Modding;
@@ -123,6 +124,7 @@ namespace MHPerformanceAnalyzer
             {
                 return;
             }
+            stoppedByErrors = false;
             try
             {
                 SessionFolders.Prune(store, Settings.keepSessions - 1, log);
@@ -178,10 +180,12 @@ namespace MHPerformanceAnalyzer
             var w = writer;
             recorder = null;
             writer = null;
+            // Each step has its own try (MH-492): one failure must not leave the patches in place or skip the reports.
+            string finalName = "";
             try
             {
                 LoopHook.Uninstall();
-                string finalName = w != null
+                finalName = w != null
                     ? SessionFolders.FinalName(store!, w.FolderName, startedLocal, MapName(), Settings.sessionLabel)
                     : "";
                 if (rec != null)
@@ -189,23 +193,49 @@ namespace MHPerformanceAnalyzer
                     rec.SessionName = finalName;
                     rec.WriteSummary(true);
                 }
+            }
+            catch (Exception ex)
+            {
+                log?.Error(ex, "MH Performance Analyzer: the final summary could not be written.");
+            }
+            try
+            {
                 harmony?.UnpatchAll(HarmonyId);
-                harmony = null;
+            }
+            catch (Exception ex)
+            {
+                log?.Error(ex, "MH Performance Analyzer: the timing patches could not all be removed.");
+            }
+            harmony = null;
+            try
+            {
                 if (host != null)
                 {
                     UnityEngine.Object.Destroy(host);
-                    host = null;
                 }
                 rec?.Dispose();
+            }
+            catch (Exception ex)
+            {
+                log?.Error(ex, "MH Performance Analyzer: the recorder did not close cleanly.");
+            }
+            host = null;
+            try
+            {
                 if (w != null)
                 {
-                    w.Replace(SessionFolders.SessionInfoFile, SessionFolders.SessionInfoJson(Settings.sessionLabel, MapName(), startedLocal, DateTime.Now, Benchmark.SessionRoute, Benchmark.SessionCompleted, Benchmark.RouteLengthM));
-                    w.Dispose();
-                    LastSessionFolder = w.FolderName;
-                    if (finalName != w.FolderName)
+                    try
                     {
-                        store!.RenameDirectory(w.FolderName, finalName);
-                        LastSessionFolder = finalName;
+                        w.Replace(SessionFolders.SessionInfoFile, SessionFolders.SessionInfoJson(Settings.sessionLabel, MapName(), startedLocal, DateTime.Now, Benchmark.SessionRoute, Benchmark.SessionCompleted, Benchmark.RouteLengthM));
+                    }
+                    finally
+                    {
+                        w.Dispose();
+                    }
+                    LastSessionFolder = w.FolderName;
+                    if (finalName.Length > 0 && finalName != w.FolderName)
+                    {
+                        LastSessionFolder = RenameSession(w.FolderName, finalName);
                     }
                 }
                 if (LastSessionFolder != null)
@@ -263,6 +293,31 @@ namespace MHPerformanceAnalyzer
             }
         }
 
+        /// <summary>
+        /// Renames the session folder, retrying briefly while a virus scan or the search indexer still holds a file
+        /// just written. On failure the folder keeps its recording name; returns the name it has.
+        /// </summary>
+        private static string RenameSession(string from, string to)
+        {
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    store!.RenameDirectory(from, to);
+                    return to;
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    if (attempt >= 5)
+                    {
+                        log?.Warning($"MH Performance Analyzer: the session folder could not be renamed to {to} ({ex.Message}); it keeps the name {from}.");
+                        return from;
+                    }
+                    System.Threading.Thread.Sleep(100);
+                }
+            }
+        }
+
         /// <summary>Last part of the active map's identifier ("rr/bushnell-whittier" -> "bushnell-whittier"), or "menu".</summary>
         public static string MapName()
         {
@@ -286,13 +341,24 @@ namespace MHPerformanceAnalyzer
         {
             if (!IsRecording)
             {
-                return LastSessionFolder == null ? "Not recording" : "Not recording. Last session: " + LastSessionFolder;
+                string text = stoppedByErrors ? "Not recording: stopped after repeated errors, see Player.log" : "Not recording";
+                return LastSessionFolder == null ? text : text + ". Last session: " + LastSessionFolder;
             }
             var span = DateTime.Now - startedLocal;
             return $"Recording for {(int)span.TotalMinutes} min {span.Seconds:00} s, {recorder!.PlaySpikeCount} play spikes so far";
         }
 
         private static void OnFrame() => recorder?.OnFrame();
+
+        internal static bool RecorderFailed => recorder != null && recorder.Disabled;
+
+        private static bool stoppedByErrors;
+
+        internal static void StopAfterFailures()
+        {
+            Stop();
+            stoppedByErrors = true;
+        }
 
         internal static int LastSampleFrame => recorder == null || recorder.Disabled ? -1 : recorder.LastSampleFrame;
 
@@ -306,6 +372,12 @@ namespace MHPerformanceAnalyzer
 
         private void Update()
         {
+            if (Recording.RecorderFailed)
+            {
+                // 100 sample failures (MH-500): stop properly from here, not from inside the PlayerLoop callback.
+                Recording.StopAfterFailures();
+                return;
+            }
             int last = Recording.LastSampleFrame;
             if (last < 0 || last == Time.frameCount || reinstalls >= 5)
             {

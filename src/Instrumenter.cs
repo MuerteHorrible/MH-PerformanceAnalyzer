@@ -25,6 +25,7 @@ namespace MHPerformanceAnalyzer
         private readonly HashSet<string> excludeOwners;
         private readonly HashSet<string> excludeMethods;
         private readonly HashSet<string> focusMods;
+        private readonly HashSet<string> skippedByHarmonyId = new HashSet<string>(StringComparer.Ordinal);
         private readonly MethodInfo prefix = AccessTools.Method(typeof(TimingPatch), nameof(TimingPatch.Prefix));
         private readonly MethodInfo finalizer = AccessTools.Method(typeof(TimingPatch), nameof(TimingPatch.Finalizer));
         private readonly HashSet<MethodBase> done = new HashSet<MethodBase>();
@@ -64,6 +65,7 @@ namespace MHPerformanceAnalyzer
             BuildModMap();
             InstrumentHarmonyPatched();
             InstrumentModAssemblies();
+            RelayTiming.Configure(excludeOwners, excludeMethods, focusMods);
             if (!RelayApplied)
             {
                 RelayApplied = true;
@@ -177,6 +179,10 @@ namespace MHPerformanceAnalyzer
                     if (excludeOwners.Contains(patch.owner) || excludeOwners.Contains(mod))
                     {
                         excluded = true;
+                        if (excludeOwners.Contains(patch.owner))
+                        {
+                            skippedByHarmonyId.Add(mod); // a Harmony id in Skip mods skips the whole mod (MH-491)
+                        }
                     }
                     if (!mods.Contains(mod))
                     {
@@ -236,7 +242,7 @@ namespace MHPerformanceAnalyzer
             const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
             foreach (var kv in asmToMod)
             {
-                if (kv.Value == OwnPack || excludeOwners.Contains(kv.Value) || (focusMods.Count > 0 && !focusMods.Contains(kv.Value)))
+                if (kv.Value == OwnPack || excludeOwners.Contains(kv.Value) || skippedByHarmonyId.Contains(kv.Value) || (focusMods.Count > 0 && !focusMods.Contains(kv.Value)))
                 {
                     continue;
                 }

@@ -36,7 +36,7 @@ namespace MHPerformanceAnalyzer
             var rows = new List<string[]>();
             foreach (var s in spikes)
             {
-                rows.Add(new[] { F(s.t, 1), F(s.ms, 1), s.state, s.timersMatch ? F(s.cpuMainMs, 1) : "?", s.timersMatch ? F(s.cpuRenderMs, 1) : "?", s.timersMatch ? F(s.gpuMs, 1) : "?", F(s.gcMs, 1), Esc(s.topMod.Length > 0 ? s.topMod + " " + F(s.topModMs, 2) : "-"), Esc(s.camera), s.cars.ToString(Text.Inv) });
+                rows.Add(new[] { F(s.t, 1), F(s.ms, 1), s.state, s.timersMatch ? F(s.cpuMainMs, 1) : "?", s.timersMatch ? F(s.cpuRenderMs, 1) : "?", s.timersMatch ? F(s.gpuMs, 1) : "?", F(s.gcMs, 1), Esc(s.stall ? $"stall: {s.slowedMods} mods slowed" : s.topMod.Length > 0 ? s.topMod + " " + F(s.topModMs, 2) : "-"), Esc(s.camera), s.cars.ToString(Text.Inv) });
             }
             Table(sb, new[] { "t s", "ms", "state", "CPU main", "render", "GPU", "GC ms", "top mod (ms)", "camera", "cars" }, rows);
         }
@@ -47,9 +47,9 @@ namespace MHPerformanceAnalyzer
             for (int i = 0; i < r.mods.Count && i < max; i++)
             {
                 var m = r.mods[i];
-                rows.Add(new[] { Esc(m.mod), F(m.avgMsPerFrame, 3), F(m.sharePercent, 2) + "%", F(m.maxFrameMs, 2), m.playSpikesOver1Ms + " of " + r.spikes.play, F(m.maxSpikeFrameMs, 2), F(m.allocKBPerFrameLowerBound, 2) });
+                rows.Add(new[] { Esc(m.mod), F(m.avgMsPerFrame, 3), F(m.sharePercent, 2) + "%", F(m.maxFrameMs, 2), m.playSpikesOver1Ms + " of " + (r.spikes.play - r.spikes.playStall), F(m.maxSpikeFrameMs, 2), F(m.allocKBPerFrameLowerBound, 2) });
             }
-            Table(sb, new[] { "mod", "avg ms/frame", "share of frame time", "max ms in one frame", "play spikes with > 1 ms", "max ms in a spike frame", "alloc KB/frame (lower bound)" }, rows);
+            Table(sb, new[] { "mod", "avg ms/frame", "share of frame time", "max ms in one frame", "play spikes with > 1 ms (outside stalls)", "max ms in a spike frame", "alloc KB/frame (lower bound)" }, rows);
         }
 
         public static void MethodTable(StringBuilder sb, List<ReportData.MethodRow> methods)
@@ -150,7 +150,11 @@ namespace MHPerformanceAnalyzer
             var sp = r.spikes;
             sb.Append("## Spikes\n\n");
             sb.Append($"- Rule: a frame longer than {Md.F(sp.thresholdMs, 1)} ms, or {Md.F(sp.multiplier, 1)} times the recent median frame (median capped at {Md.F(sp.medianCapMs, 0)} ms), whichever is larger. Frames over the rule within {Md.F(sp.cooldownMs, 0)} ms count as one hitch; the worst frame is kept ({sp.mergedFrames} frames merged).\n");
-            sb.Append($"- Play spikes: {sp.play} ({Md.F(sp.playPerMinute, 1)} per min), with a garbage collection {sp.playWithGc}, during a world save {sp.playDuringSave}.\n");
+            sb.Append($"- Play spikes: {sp.play} ({Md.F(sp.playPerMinute, 1)} per min), with a garbage collection {sp.playWithGc}, during a world save {sp.playDuringSave}, whole-game stalls {sp.playStall}.\n");
+            if (sp.playStall > 0)
+            {
+                sb.Append($"- Whole-game stall: at least {Timing.StallMinMods} unrelated mods each ran at least {Md.F(Timing.StallFactor, 0)} times slower than their own average in the same frame (up to {sp.maxSlowedMods} mods). The whole main thread was held up and the wait was added to whatever mod code was running, so these frames ({sp.stallFrames}, {Md.F(sp.stallModMs, 0)} ms of timed mod time) are left out of the per-mod maxima and spike counts.\n");
+            }
             sb.Append($"- All spikes: {sp.total} (loading {sp.loading}, saving {sp.saving}, world teardown {sp.unload}, Performance Analyzer instrumentation {sp.analyzer}).\n");
             sb.Append($"- Timer alignment: the game's CPU/GPU frame timers report {(sp.timerLagKnown ? sp.timerLagFrames.ToString(Text.Inv) : "?")} frames late (matched in {sp.timerMatchedSeconds} s, mean mismatch {Md.F(sp.timerMismatchMs, 2)} ms). Spikes marked ? in the tables had no match; their CPU/GPU values are not shown.\n");
             sb.Append("- Two sessions' spike counts differ beyond chance only if the gap is larger than about 2 x the square root of both counts added together.\n\n");
@@ -211,7 +215,7 @@ namespace MHPerformanceAnalyzer
             }
 
             sb.Append("## Performance Analyzer's own cost\n\n");
-            sb.Append($"- Per-frame sample: {Md.F(r.overhead.sampleAvgUs, 1)} us on average. Per-mod timing adds well under 0.15 ms per frame (measured).\n");
+            sb.Append($"- Per-frame sample: {Md.F(r.overhead.sampleAvgUs, 1)} us on average, {Md.F(r.overhead.sampleMaxMs, 2)} ms at most (the minute summary is written in such a frame; it is marked as Performance Analyzer's own). Per-mod timing adds well under 0.15 ms per frame (measured).\n");
             if (t.started)
             {
                 sb.Append($"- Setting up the timing took {Md.F(t.passMsTotal, 0)} ms once (marked as a Performance Analyzer spike, not a play spike).\n");
@@ -242,6 +246,7 @@ namespace MHPerformanceAnalyzer
             "- Only play spikes matter for mods. Loading, saving, world teardown and Performance Analyzer spikes are expected.\n" +
             "- Per-mod times are upper bounds: a game method patched by a mod is timed as a whole and listed under every mod that patches it. Mod code Performance Analyzer does not time (see Not instrumented) and rendering work a mod adds are not visible at all.\n" +
             "- Spike CPU/GPU values marked ? had no timer match; do not use them. A spike whose CPU main time is high but whose top mod time is small is game code or untimed code, not timed mod code.\n" +
+            "- A whole-game stall (top mod shown as \"stall\") is a frame in which several unrelated mods all ran far slower than usual at once: the whole game was held up (scenery loading, the operating system, Proton or a driver) and the wait landed on whatever mod code was running. Do not blame a mod for it; per-mod figures already leave these frames out.\n" +
             "- Allocation per mod is a lower bound; use garbage collections per minute for comparisons.\n" +
             "- One session cannot prove a mod is innocent of rendering cost or that the game is at fault. The proof is an A/B test: the same save, the view saved in that save, idle for 6 minutes without touching anything, " +
             "once with the mod and once without, restarting the game after changing the mod list. Spike counts then differ beyond chance only if the gap is larger than about 2 x the square root of both counts added together.\n" +
@@ -273,8 +278,8 @@ namespace MHPerformanceAnalyzer
 
             var sp = r.spikes;
             sb.Append("## Spikes\n\n");
-            sb.Append($"- Threshold {Md.F(sp.thresholdMs, 1)} ms or {Md.F(sp.multiplier, 1)} x median; play spikes {sp.play} ({Md.F(sp.playPerMinute, 1)} per min), with GC {sp.playWithGc}, during saves {sp.playDuringSave}.\n");
-            sb.Append($"- Play spikes with matching timers {sp.aligned}: main thread {sp.mainThread}, render thread {sp.renderThread}, GPU {sp.gpu}, outside the CPU threads {sp.outsideCpuThreads}; timed mod code a quarter or more of the spike in {sp.modCodeQuarter}.\n");
+            sb.Append($"- Threshold {Md.F(sp.thresholdMs, 1)} ms or {Md.F(sp.multiplier, 1)} x median; play spikes {sp.play} ({Md.F(sp.playPerMinute, 1)} per min), with GC {sp.playWithGc}, during saves {sp.playDuringSave}, whole-game stalls {sp.playStall}.\n");
+            sb.Append($"- Play spikes with matching timers {sp.aligned}: main thread {sp.mainThread}, render thread {sp.renderThread}, GPU {sp.gpu}, outside the CPU threads {sp.outsideCpuThreads}; timed mod code a quarter or more of the spike in {sp.modCodeQuarter}; whole-game stalls {sp.stallAligned}.\n");
             sb.Append($"- Timer lag {(sp.timerLagKnown ? sp.timerLagFrames + " frames" : "unknown")}.\n\n");
             if (r.topPlaySpikes.Count > 0)
             {

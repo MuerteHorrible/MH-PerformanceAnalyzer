@@ -119,6 +119,9 @@ namespace MHPerformanceAnalyzer
             public int timerMatchedSeconds, timerUnmatchedSeconds;
             // Play spikes whose CPU/GPU values match the frame, by what took the time.
             public int aligned, mainThread, renderThread, gpu, outsideCpuThreads, modCodeQuarter;
+            // Whole-game stalls (several unrelated mods slowed in the same frame): left out of the per-mod figures.
+            public int playStall, stallAligned, maxSlowedMods, stallFrames;
+            public double stallModMs;
         }
 
         [Serializable]
@@ -129,6 +132,8 @@ namespace MHPerformanceAnalyzer
             public string state = "", camera = "", topMod = "";
             public double topModMs;
             public int cars;
+            public bool stall;
+            public int slowedMods;
         }
 
         [Serializable]

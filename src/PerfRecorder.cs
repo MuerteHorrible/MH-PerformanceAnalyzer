@@ -98,7 +98,7 @@ namespace MHPerformanceAnalyzer
         private readonly DateTime sessionStartLocal = DateTime.Now;
         private long totalFrames;
         private int totalSpikes, spikesWithGc, spikesLoading, spikesSaving, spikesWorld;
-        private int spikesPlay, spikesPlayGc, spikesPlaySaving;
+        private int spikesPlay, spikesPlayGc, spikesPlaySaving, spikesPlayStall, maxSlowedMods;
         private double gcMsTotal;
         private long gcCollectionsTotal;
         private float lastGpuMs;
@@ -128,6 +128,8 @@ namespace MHPerformanceAnalyzer
             public string TopMethodsJson, TopModsJson, TopModText;
             public double TrackedAllocKB;
             public List<KeyValuePair<int, double>>? ModMs;
+            public bool Stall;        // whole-game stall: several unrelated mods slowed in the worst frame (MH-306)
+            public int SlowedMods;
         }
 
         private PendingSpike pending;
@@ -137,7 +139,7 @@ namespace MHPerformanceAnalyzer
         private readonly List<ReportData.SpikeRow> spikeRows = new List<ReportData.SpikeRow>();
 
         // Play spikes whose CPU/GPU values match the frame, by what took the time.
-        private int playAligned, playMainThread, playRenderThread, playGpu, playOutside, playModQuarter;
+        private int playAligned, playMainThread, playRenderThread, playGpu, playOutside, playModQuarter, playStallAligned;
 
         // Steady play CPU/GPU averages (per frame).
         private long steadyFrames;
@@ -507,6 +509,8 @@ namespace MHPerformanceAnalyzer
                 if (now >= nextSummary)
                 {
                     nextSummary = now + 60.0;
+                    // Building the minute summary takes several ms on the main thread: this frame is the analyzer's (MH-490).
+                    busyFrame = frame;
                     WriteSummary(false);
                 }
                 if (instr != null)
@@ -567,7 +571,7 @@ namespace MHPerformanceAnalyzer
             if (ins.Passes > 0 && now >= nextWindow)
             {
                 nextWindow = now + TimingWindowSeconds;
-                WriteTimingWindow(now);
+                WriteTimingWindow(now, frame);
             }
         }
 
@@ -597,7 +601,7 @@ namespace MHPerformanceAnalyzer
             passTicksThisFrame += Stopwatch.GetTimestamp() - p0;
         }
 
-        private void WriteTimingWindow(double now)
+        private void WriteTimingWindow(double now, int frame)
         {
             long frames = Math.Max(1, Timing.WinFrames);
             var sb = new StringBuilder(4096);
@@ -625,6 +629,7 @@ namespace MHPerformanceAnalyzer
                 // Cost control: stop timing methods that are called too often per frame.
                 if (now >= hotCheckFrom && Timing.Method[s] != null && !Timing.Skipped[s] && cpf > cfg.maxCallsPerFrame)
                 {
+                    busyFrame = frame; // re-patching is the analyzer's own work (MH-490)
                     instr!.Unpatch(s);
                     string entry = Timing.Label[s] + " (" + Text.F(cpf, "0") + " calls/frame)";
                     instr.SkippedHot.Add(entry);
@@ -838,6 +843,8 @@ namespace MHPerformanceAnalyzer
             pending.TopModText = null!;
             pending.TrackedAllocKB = 0;
             pending.ModMs = null;
+            pending.Stall = instr != null && Timing.LastFrameStall;
+            pending.SlowedMods = instr != null ? Timing.LastFrameSlowedMods : 0;
             if (instr != null && instr.Passes > 0)
             {
                 // Per-mod timing of the frame that just ended (this frame) is valid until the next EndFrame.
@@ -1025,7 +1032,13 @@ namespace MHPerformanceAnalyzer
                 spikesPlay++;
                 if (gc) spikesPlayGc++;
                 if (saving) spikesPlaySaving++;
-                if (p.ModMs != null)
+                if (p.Stall)
+                {
+                    // The wait was added to whatever mod code ran: it says nothing about one mod.
+                    spikesPlayStall++;
+                    if (p.SlowedMods > maxSlowedMods) maxSlowedMods = p.SlowedMods;
+                }
+                else if (p.ModMs != null)
                 {
                     Timing.NotePlaySpike(p.ModMs);
                 }
@@ -1071,6 +1084,8 @@ namespace MHPerformanceAnalyzer
                 .Append(",\"locomotives\":").Append(ctx.Locomotives.ToString(Text.Inv))
                 .Append(",\"trains\":").Append(ctx.Trains.ToString(Text.Inv))
                 .Append(",\"analyzerBusy\":").Append(p.Busy ? "true" : "false")
+                .Append(",\"stall\":").Append(p.Stall ? "true" : "false")
+                .Append(",\"slowedMods\":").Append(p.SlowedMods.ToString(Text.Inv))
                 .Append(",\"timedAllocKB\":").Append(Text.F(p.TrackedAllocKB, "0.0"))
                 .Append(",\"topMods\":").Append(p.TopModsJson ?? "[]")
                 .Append(",\"topMethods\":").Append(p.TopMethodsJson ?? "[]").Append("}\n");
@@ -1085,14 +1100,15 @@ namespace MHPerformanceAnalyzer
                 else if (p.CpuRender >= 0.6f * p.Ms) playRenderThread++;
                 else if (p.Gpu >= 0.6f * p.Ms) playGpu++;
                 else if (p.CpuTotal < 0.6f * p.Ms) playOutside++;
-                if (topModMs >= 0.25 * p.Ms) playModQuarter++;
+                if (p.Stall) playStallAligned++;
+                else if (topModMs >= 0.25 * p.Ms) playModQuarter++;
             }
             if (spikeRows.Count < MaxSpikeRows)
             {
                 spikeRows.Add(new ReportData.SpikeRow
                 {
                     t = R(t, 1), ms = R(p.Ms, 2), cpuMainMs = R(p.CpuMain, 2), cpuRenderMs = R(p.CpuRender, 2), gpuMs = R(p.Gpu, 2), gcMs = R(p.GcMs, 2),
-                    timersMatch = timersMatch, state = state, camera = ctx.Camera ?? "", cars = ctx.Cars,
+                    timersMatch = timersMatch, state = state, camera = ctx.Camera ?? "", cars = ctx.Cars, stall = p.Stall, slowedMods = p.SlowedMods,
                     topMod = p.ModMs != null && p.ModMs.Count > 0 ? Timing.ModId[p.ModMs[0].Key] : "", topModMs = R(topModMs, 3),
                 });
             }

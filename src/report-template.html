@@ -376,7 +376,7 @@ async function loadSession(name) {
   const d = {
     name, meta: s, report: s.report || null, system: s.system || null, mods: s.mods || [],
     frames: s.frames ? parseCSV(s.frames) : [], spikes: s.spikes ? parseJSONL(s.spikes) : [], timing: s.timing ? parseCSV(s.timing) : [],
-    summary: s.summary || "", ai: s.ai || "",
+    summary: s.summary || "", ai: s.ai || "", timingOmitted: !!s.timingOmitted,
     bench: (s.sessionInfo || {}).benchmark || "", benchDone: !!(s.sessionInfo || {}).benchmarkCompleted,
   };
   derive(d);
@@ -738,7 +738,7 @@ function renderTimeline() {
 function showSpike(el, sp, d) {
   const kv = (k, v) => `<div>${esc(k)}</div><div>${sp ? v : ""}</div>`;
   const s = sp || {};
-  const tm = sp ? (s.topMods || []).map(m => `<tr><td>${esc(m.mod)}</td><td class="n">${fmt(m.ms, 3)}</td></tr>`).join("") : "";
+  const tm = sp ? (s.stall ? `<tr><td colspan="2" class="note">Whole-game stall: ${s.slowedMods} unrelated mods ran far slower than usual in this frame, so the game itself was held up (for example loading scenery) and the wait landed on them. Not one mod's fault.</td></tr>` : "") + (s.topMods || []).map(m => `<tr><td>${esc(m.mod)}</td><td class="n">${fmt(m.ms, 3)}</td></tr>`).join("") : "";
   const tmeth = sp ? (s.topMethods || []).map(m => `<tr><td>${esc(m.method)}<div class="note" style="margin:0">${esc(m.kind)}, ${esc(m.mods)}</div></td><td class="n">${fmt(m.ms, 3)}</td></tr>`).join("") : "";
   const unreliable = sp && (s._old || (s.timerMatchErrMs != null && s.timerMatchErrMs > Math.max(1, 0.05 * s.ms)));
   el.innerHTML = `<div class="big ${s._state === "play" ? "breach" : ""}">${sp ? fmt(s.ms, 1) + ' <span class="unit">ms</span>' : "&nbsp;"}</div>
@@ -773,7 +773,7 @@ function renderSpikes() {
   const draw = () => {
     const grouped = $("#spGroup").checked;
     const on = new Set([...el.querySelectorAll("input[data-st]:checked")].map(x => x.dataset.st));
-    const rows = d.spikes.filter(s => on.has(s._state)).map(s => ({ ...s, t2: s.t, topMod: s.topMods && s.topMods[0] ? s.topMods[0].mod : "", topModMs: s.topMods && s.topMods[0] ? s.topMods[0].ms : null, sp: s }));
+    const rows = d.spikes.filter(s => on.has(s._state)).map(s => ({ ...s, t2: s.t, topMod: s.stall ? "stall: " + s.slowedMods + " mods slowed" : s.topMods && s.topMods[0] ? s.topMods[0].mod : "", topModMs: !s.stall && s.topMods && s.topMods[0] ? s.topMods[0].ms : null, sp: s }));
     sortable($("#spTable"), rows, [
       { k: "t2", label: "t", n: 1, w: "56px", f: v => fmtTime(v) }, { k: "ms", label: "ms", n: 1, w: "70px", f: (v, r) => `<span class="${r._state === "play" ? "breach" : ""}">${fmt(v, 1)}</span>` }, { k: "_state", label: "state", w: "96px", f: v => stateCell(v) },
       { k: "cpuMainMs", label: "cpu main", n: 1, w: "92px", f: (v, r) => fmt(v, 1) + (r._old ? "*" : "") }, { k: "cpuRenderMs", label: "render", n: 1, w: "82px", f: v => fmt(v, 1) },
@@ -787,7 +787,9 @@ function renderSpikes() {
 
 function renderMods() {
   const d = current, el = $("#tab-mods");
-  if (!d.timing.length) { el.innerHTML = `<div class="empty">No mod-timing.csv: per-mod timing was off or had not started.</div>`; return; }
+  if (!d.timing.length) { el.innerHTML = d.timingOmitted
+    ? `<div class="empty">To keep this page small, per-method timing is only included for the newest session. Open report.html in this session's folder for it.</div>`
+    : `<div class="empty">No mod-timing.csv: per-mod timing was off or had not started.</div>`; return; }
   const top = d.modTotals.slice(0, 5).map(([m]) => m);
   el.innerHTML = `<p class="hint">From mod-timing.csv: inclusive time of timed methods per 10 s, listed under every mod that patches a method, so these are upper bounds. The findings use exclusive time.</p>
     <div id="modChart"></div>

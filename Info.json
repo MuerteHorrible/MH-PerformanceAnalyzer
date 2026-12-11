@@ -1,6 +1,6 @@
 {
   "identifier": "mh/performance-analyzer",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "name": "MH Performance Analyzer",
   "author": "MuerteHorrible",
   "description": "Find out what makes Railroader stutter: record a session and get an offline report of frame times, lag spikes, memory and how much main-thread time each mod takes. Start and stop a recording in Preferences > Mods. A benchmark run takes the camera on the same trip every time, so you can compare before and after a change. It reads and writes only its own Output folder.",

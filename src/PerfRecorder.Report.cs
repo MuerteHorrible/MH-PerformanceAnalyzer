@@ -111,6 +111,11 @@ namespace MHPerformanceAnalyzer
             sp.gpu = playGpu;
             sp.outsideCpuThreads = playOutside;
             sp.modCodeQuarter = playModQuarter;
+            sp.playStall = spikesPlayStall;
+            sp.stallAligned = playStallAligned;
+            sp.maxSlowedMods = maxSlowedMods;
+            sp.stallFrames = Timing.StallFrames;
+            sp.stallModMs = R(Timing.StallModMs, 1);
 
             // Largest first; equal values keep their recording order, so the tables are deterministic.
             var byMs = new List<ReportData.SpikeRow>(spikeRows);

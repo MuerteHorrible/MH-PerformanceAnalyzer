@@ -23,6 +23,10 @@ namespace MHPerformanceAnalyzer
         private const string HarmonyId = "mh.performance-analyzer.settings";
         private const string SlotKey = "ashenmare.preferences-mods.v1";
         private const string TabId = "ashenmare.mods";
+        // F9 hub v2 addendum (MH-316): the card's rows also show as a Settings tab in MH Hub. No hub tab, no shortcut.
+        private const string HubSettingsKey = "mh.hub.v2.settings";
+        private const string HubId = "mh/performance-analyzer", HubTitle = "Performance Analyzer";
+        private static readonly Action<UIPanelBuilder> HubDraw = Content;
 
         private static Harmony? harmony;
         private static Action<UIPanelBuilder>? mine;
@@ -48,6 +52,7 @@ namespace MHPerformanceAnalyzer
                 {
                     list.Add(mine);
                 }
+                RegisterHub();
             }
             catch (Exception ex)
             {
@@ -55,8 +60,43 @@ namespace MHPerformanceAnalyzer
             }
         }
 
+        private static void RegisterHub()
+        {
+            try
+            {
+                AppDomain domain = AppDomain.CurrentDomain;
+                if (!(domain.GetData(HubSettingsKey) is List<(string, string, int, Action<UIPanelBuilder>)> settings))
+                {
+                    settings = new List<(string, string, int, Action<UIPanelBuilder>)>();
+                    domain.SetData(HubSettingsKey, settings);
+                }
+                lock (settings)
+                {
+                    settings.RemoveAll(t => t.Item1 == HubId);
+                    settings.Add((HubId, HubTitle, 0, HubDraw));
+                }
+            }
+            catch (Exception ex)
+            {
+                ModEntryPoint.Log?.Error(ex, "MH Performance Analyzer: could not add the MH Hub Settings tab.");
+            }
+        }
+
         public static void Unregister()
         {
+            try
+            {
+                if (AppDomain.CurrentDomain.GetData(HubSettingsKey) is List<(string, string, int, Action<UIPanelBuilder>)> settings)
+                {
+                    lock (settings)
+                    {
+                        settings.RemoveAll(t => t.Item1 == HubId);
+                    }
+                }
+            }
+            catch (Exception)
+            {
+            }
             try
             {
                 var list = Slot(create: false);
@@ -202,22 +242,22 @@ namespace MHPerformanceAnalyzer
             PrefsUi.Toggle(b, "Per-mod timing", () => s.perModTiming, x => { s.perModTiming = x; Recording.SaveSettings(); },
                 "Times other mods' code on the main thread. Off: frame times only." + apply + " Default: on.");
             TextList(b, "Only these mods", s.focusMods, x => s.focusMods = x, "empty: every mod",
-                "Only these mods are timed: mod ids, comma separated. Empty times every mod." + apply + " Default: empty.");
+                "Only these mods are timed, Relay scripts included: mod ids, comma separated. Empty times every mod." + apply + " Default: empty.");
             TextList(b, "Skip mods", s.excludeOwners, x => s.excludeOwners = x, "for example mh/lights",
-                "Mods never timed: mod ids or Harmony ids, comma separated." + apply + " Default: none.");
+                "Mods never timed, Relay scripts included: mod ids or Harmony ids, comma separated." + apply + " Default: none.");
             TextList(b, "Skip methods", s.excludeMethods, x => s.excludeMethods = x, "for example Namespace.Type.Method",
-                "Methods never timed: Namespace.Type.Method, comma separated." + apply + " Default: none.");
-            Slider(b, "Calls per frame", () => s.maxCallsPerFrame, x => s.maxCallsPerFrame = Mathf.RoundToInt(x), 10f, 10f, 2000f, v => $"{v:0} calls",
+                "Methods never timed: Namespace.Type.Method, or a Relay script such as rex/seasons:Main.rl, comma separated." + apply + " Default: none.");
+            Slider(b, "Calls per frame", () => s.maxCallsPerFrame, x => s.maxCallsPerFrame = Mathf.RoundToInt(x), 10f, 10f, 2000f, v => $"{v:0}",
                 "A method called more often than this per frame stops being timed, to keep the cost low." + apply + " Default: 200 calls.");
-            Slider(b, "Spike threshold", () => s.spikeThresholdMs, x => s.spikeThresholdMs = x, 0.1f, 10f, 100f, v => $"{v:0.0} ms",
+            Slider(b, "Spike threshold (ms)", () => s.spikeThresholdMs, x => s.spikeThresholdMs = x, 0.1f, 10f, 100f, v => $"{v:0.0}",
                 "A frame longer than this is a spike (one frame at 30 fps is 33.3 ms)." + apply + " Default: 33.3 ms.");
             Slider(b, "Spike multiplier", () => s.spikeMultiplier, x => s.spikeMultiplier = x, 0.5f, 1.5f, 10f, v => $"x {v:0.0}",
                 "Or longer than this times the recent median frame, whichever is larger." + apply + " Default: x 3.0.");
-            Slider(b, "Spike cooldown", () => s.spikeCooldownMs, x => s.spikeCooldownMs = x, 50f, 100f, 3000f, v => $"{v:0} ms",
+            Slider(b, "Spike cooldown (ms)", () => s.spikeCooldownMs, x => s.spikeCooldownMs = x, 50f, 100f, 3000f, v => $"{v:0}",
                 "Slow frames within this time count as one hitch." + apply + " Default: 500 ms.");
-            Slider(b, "Memory sample", () => s.memorySampleSeconds, x => s.memorySampleSeconds = x, 0.25f, 0.25f, 10f, v => $"{v:0.00} s",
+            Slider(b, "Memory sample (s)", () => s.memorySampleSeconds, x => s.memorySampleSeconds = x, 0.25f, 0.25f, 10f, v => $"{v:0.00}",
                 "How often memory is read." + apply + " Default: 1 s.");
-            Slider(b, "Sessions to keep", () => s.keepSessions, x => s.keepSessions = Mathf.RoundToInt(x), 1f, 1f, 100f, v => $"{v:0} sessions",
+            Slider(b, "Sessions to keep", () => s.keepSessions, x => s.keepSessions = Mathf.RoundToInt(x), 1f, 1f, 100f, v => $"{v:0}",
                 "Older unlabelled sessions are deleted when a new one starts. Labelled sessions are always kept. Default: 10 sessions.");
             PrefsUi.Note(b, "Recording settings are used from the next Start.");
 

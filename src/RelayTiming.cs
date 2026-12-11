@@ -27,6 +27,21 @@ namespace MHPerformanceAnalyzer
         private static int relaySlotCount;
         private static int otherHandlerSlot = -1, otherCoroutineSlot = -1;
         private static string[] packIds = new string[0];
+        // Only these mods, Skip mods and Skip methods also apply to Relay scripts (MH-491).
+        private static HashSet<string> skipMods = new HashSet<string>(StringComparer.Ordinal);
+        private static HashSet<string> skipModules = new HashSet<string>(StringComparer.Ordinal);
+        private static HashSet<string> onlyMods = new HashSet<string>(StringComparer.Ordinal);
+
+        /// <summary>Sets the mod and method filters used for Relay modules met from now on.</summary>
+        public static void Configure(IEnumerable<string> excludeOwners, IEnumerable<string> excludeMethods, IEnumerable<string> focusMods)
+        {
+            skipMods = new HashSet<string>(excludeOwners, StringComparer.Ordinal);
+            skipModules = new HashSet<string>(excludeMethods, StringComparer.Ordinal);
+            onlyMods = new HashSet<string>(focusMods, StringComparer.Ordinal);
+        }
+
+        private static bool Skipped(string module, string mod) =>
+            skipModules.Contains(module) || skipMods.Contains(mod) || (onlyMods.Count > 0 && !onlyMods.Contains(mod));
 
         public static bool Active { get; private set; }
         public static string Status { get; private set; } = "not started";
@@ -102,7 +117,10 @@ namespace MHPerformanceAnalyzer
                 {
                     s = NewSlot(name, "relay-handler", handlerSlots, ref otherHandlerSlot);
                 }
-                Timing.Enter(s, out __state);
+                if (s >= 0)
+                {
+                    Timing.Enter(s, out __state);
+                }
             }
             catch (Exception)
             {
@@ -142,7 +160,10 @@ namespace MHPerformanceAnalyzer
                     }
                     interpreterSlots[interp] = s;
                 }
-                Timing.Enter(s, out __state);
+                if (s >= 0)
+                {
+                    Timing.Enter(s, out __state);
+                }
             }
             catch (Exception)
             {
@@ -179,7 +200,11 @@ namespace MHPerformanceAnalyzer
         private static int NewSlot(string module, string kind, Dictionary<string, int> map, ref int otherSlot)
         {
             int s;
-            if (relaySlotCount >= MaxRelaySlots)
+            if (Skipped(module, ModForModule(module)))
+            {
+                s = -1; // not timed: remembered so the check runs once per module
+            }
+            else if (relaySlotCount >= MaxRelaySlots)
             {
                 s = OtherSlot(kind, ref otherSlot);
             }

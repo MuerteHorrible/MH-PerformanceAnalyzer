@@ -65,6 +65,7 @@ namespace MHPerformanceAnalyzer
         private static readonly long[] frameExcl = new long[MaxSlots];
         private static readonly long[] frameAlloc = new long[MaxSlots];
         private static readonly long[] frameAllocExcl = new long[MaxSlots];
+        private static readonly long[] frameMaxCall = new long[MaxSlots];
         private static readonly int[] touched = new int[MaxSlots];
         private static int touchedCount;
         private static readonly int[] depth = new int[MaxSlots];
@@ -108,6 +109,23 @@ namespace MHPerformanceAnalyzer
         public static int LastTopCount;
 
         public static readonly double TickToMs = 1000.0 / Stopwatch.Frequency;
+
+        // Whole-game stalls (MH-306): frames in which several unrelated mods were slowed at once. When the whole
+        // main thread stops (scenery loading, the operating system, Proton), whatever timed code was running gets
+        // the wait added to its time, so such frames say nothing about one mod. They are left out of the maxima.
+        public const int StallMinMods = 3;          // distinct mods slowed in the same frame
+        public const double StallMinCallMs = 20.0;  // a slowed call took at least this long...
+        public const double StallFactor = 50.0;     // ...and at least this many times its own average
+        private const long StallMinPriorCalls = 100;
+        /// <summary>The frame that just ended was a stall; valid until the next EndFrame.</summary>
+        public static bool LastFrameStall;
+        /// <summary>Unrelated mods slowed in the frame that just ended (slowed methods that share no mod).</summary>
+        public static int LastFrameSlowedMods;
+        public static int StallFrames;
+        /// <summary>Timed mod time inside stall frames, left out of the per-mod maxima.</summary>
+        public static double StallModMs;
+        private static readonly bool[] slowedFlag = new bool[MaxMods];
+        private static readonly int[] slowedList = new int[MaxMods];
 
         public static int ModIndex(string id)
         {
@@ -209,13 +227,9 @@ namespace MHPerformanceAnalyzer
             frameExcl[s] += dt > child ? dt - child : 0;
             frameAlloc[s] += alloc;
             frameAllocExcl[s] += alloc > childAlloc ? alloc - childAlloc : 0;
-            if (dt > MaxCallTicks[s])
+            if (dt > frameMaxCall[s])
             {
-                MaxCallTicks[s] = dt;
-            }
-            if (dt > WinMaxCall[s])
-            {
-                WinMaxCall[s] = dt;
+                frameMaxCall[s] = dt;
             }
         }
 
@@ -244,10 +258,19 @@ namespace MHPerformanceAnalyzer
                 sp = 0;
             }
 
+            LastFrameSlowedMods = CountSlowedMods();
+            LastFrameStall = LastFrameSlowedMods >= StallMinMods;
+            if (LastFrameStall)
+            {
+                StallFrames++;
+            }
+
             for (int k = 0; k < touchedCount; k++)
             {
                 int s = touched[k];
                 long calls = frameCalls[s];
+                long maxCall = frameMaxCall[s];
+                frameMaxCall[s] = 0;
                 long ticks = frameTicks[s];
                 long excl = frameExcl[s];
                 long alloc = frameAlloc[s];
@@ -267,9 +290,20 @@ namespace MHPerformanceAnalyzer
                 WinTicks[s] += ticks;
                 WinAlloc[s] += alloc;
                 LastFrameTrackedAlloc += allocExcl;
-                if (ticks > MaxFrameTicks[s])
+                if (maxCall > WinMaxCall[s])
                 {
-                    MaxFrameTicks[s] = ticks;
+                    WinMaxCall[s] = maxCall;
+                }
+                if (!LastFrameStall)
+                {
+                    if (ticks > MaxFrameTicks[s])
+                    {
+                        MaxFrameTicks[s] = ticks;
+                    }
+                    if (maxCall > MaxCallTicks[s])
+                    {
+                        MaxCallTicks[s] = maxCall;
+                    }
                 }
 
                 double exclMs = excl * TickToMs;
@@ -320,6 +354,11 @@ namespace MHPerformanceAnalyzer
                 double ms = LastModMs[m];
                 ModTotMs[m] += ms;
                 ModTotAlloc[m] += LastModAlloc[m];
+                if (LastFrameStall)
+                {
+                    StallModMs += ms;
+                    continue;
+                }
                 if (ms > ModMaxFrameMs[m])
                 {
                     ModMaxFrameMs[m] = ms;
@@ -329,6 +368,73 @@ namespace MHPerformanceAnalyzer
                     ModMaxFrameAlloc[m] = LastModAlloc[m];
                 }
             }
+        }
+
+        /// <summary>
+        /// Unrelated mods with a timed method that ran far slower than its own average in the frame that is ending
+        /// (exclusive time per call, against the average of all its earlier calls). Slowed methods are counted only
+        /// when they share no mod with a method already counted. No allocation; most frames
+        /// stop at the first check.
+        /// </summary>
+        private static int CountSlowedMods()
+        {
+            long minTicks = (long)(StallMinCallMs / TickToMs);
+            long frameExclTotal = 0;
+            for (int k = 0; k < touchedCount; k++)
+            {
+                frameExclTotal += frameExcl[touched[k]];
+            }
+            if (frameExclTotal < minTicks * StallMinMods)
+            {
+                return 0;
+            }
+            int count = 0, flagged = 0;
+            for (int k = 0; k < touchedCount; k++)
+            {
+                int s = touched[k];
+                long calls = frameCalls[s];
+                long excl = frameExcl[s];
+                if (calls <= 0 || excl / calls < minTicks || TotCalls[s] < StallMinPriorCalls)
+                {
+                    continue;
+                }
+                double priorAvg = (double)TotExcl[s] / TotCalls[s];
+                if ((double)excl / calls < StallFactor * Math.Max(priorAvg, 1.0))
+                {
+                    continue;
+                }
+                // A slowed method counts once, and only when none of its mods is already counted (MH-489): a game
+                // method patched by three mods is one hitch, not three slowed mods, and two slowed methods of the
+                // same mod are that mod's problem, not a whole-game stall.
+                var mods = Mods[s];
+                bool shared = false;
+                for (int j = 0; j < mods.Length; j++)
+                {
+                    if (slowedFlag[mods[j]])
+                    {
+                        shared = true;
+                        break;
+                    }
+                }
+                for (int j = 0; j < mods.Length; j++)
+                {
+                    int m = mods[j];
+                    if (!slowedFlag[m])
+                    {
+                        slowedFlag[m] = true;
+                        slowedList[flagged++] = m;
+                    }
+                }
+                if (!shared)
+                {
+                    count++;
+                }
+            }
+            for (int i = 0; i < flagged; i++)
+            {
+                slowedFlag[slowedList[i]] = false;
+            }
+            return count;
         }
 
         /// <summary>Called once per play spike with the per-mod ms of its worst frame: counts mods over 1 ms.</summary>
@@ -360,7 +466,7 @@ namespace MHPerformanceAnalyzer
             foreach (Array a in new Array[]
             {
                 Label, Kind, Mods, Method, Skipped, TotCalls, TotTicks, TotExcl, TotAlloc, TotAllocExcl, MaxCallTicks, MaxFrameTicks,
-                WinCalls, WinTicks, WinMaxCall, WinAlloc, frameCalls, frameTicks, frameExcl, frameAlloc, frameAllocExcl, depth,
+                WinCalls, WinTicks, WinMaxCall, WinAlloc, frameCalls, frameTicks, frameExcl, frameAlloc, frameAllocExcl, frameMaxCall, depth,
                 ModId, ModTotMs, ModTotAlloc, ModMaxFrameMs, ModMaxFrameAlloc, ModPlaySpikesOver1, ModMaxSpikeMs, LastModMs, LastModAlloc, modTouchedFlag,
             })
             {
@@ -375,6 +481,10 @@ namespace MHPerformanceAnalyzer
             GcDuringCall = 0;
             LastFrameTrackedAlloc = 0;
             TotTrackedAlloc = 0;
+            LastFrameStall = false;
+            LastFrameSlowedMods = 0;
+            StallFrames = 0;
+            StallModMs = 0;
         }
 
         /// <summary>Top mods by exclusive ms in the frame that just ended (allocates; spikes only).</summary>
@@ -447,6 +557,7 @@ namespace MHPerformanceAnalyzer
             frameExcl[s] = 0;
             frameAlloc[s] = 0;
             frameAllocExcl[s] = 0;
+            frameMaxCall[s] = 0;
             Skipped[s] = true;
             return dt * TickToMs * 1000.0 / n;
         }

@@ -69,7 +69,8 @@ namespace MHPerformanceAnalyzer
                 double gpu = (double)sp.gpu / sp.aligned;
                 double outside = (double)sp.outsideCpuThreads / sp.aligned;
                 double mods = (double)sp.modCodeQuarter / sp.aligned;
-                string counts = $"Of {sp.aligned} play spikes with matching timers: main thread {sp.mainThread}, render thread {sp.renderThread}, GPU {sp.gpu}, outside the CPU threads {sp.outsideCpuThreads}; timed mod code was a quarter or more of the spike in {sp.modCodeQuarter}.";
+                string counts = $"Of {sp.aligned} play spikes with matching timers: main thread {sp.mainThread}, render thread {sp.renderThread}, GPU {sp.gpu}, outside the CPU threads {sp.outsideCpuThreads}; timed mod code was a quarter or more of the spike in {sp.modCodeQuarter}" +
+                    (sp.stallAligned > 0 ? $", whole-game stalls {sp.stallAligned}." : ".");
                 if (mods >= ShareMajority)
                 {
                     Add(list, "suspect", "spike-cause", counts + " Most spikes are mainly timed mod code: see the per-mod table.");
@@ -96,13 +97,23 @@ namespace MHPerformanceAnalyzer
                 }
             }
 
-            // Mods.
+            if (sp.playStall > 0)
+            {
+                Add(list, (double)sp.playStall / sp.play >= ModSpikeShareSuspect ? "suspect" : "info", "stalls",
+                    $"{sp.playStall} of {sp.play} play spikes were whole-game stalls: in each, several unrelated mods (up to {sp.maxSlowedMods}) suddenly ran far slower than usual at the same moment. " +
+                    "That points to the game, the system or Proton holding everything up (for example loading scenery for a new area), not to one mod. " +
+                    "These frames are left out of the per-mod spike counts and maxima below.");
+            }
+
+            // Mods (spikes outside whole-game stalls only).
+            int modSpikes = sp.play - sp.playStall;
             foreach (var m in r.mods)
             {
-                if (sp.play > 0 && m.playSpikesOver1Ms >= ModSpikeMinCount && (double)m.playSpikesOver1Ms / sp.play >= ModSpikeShareSuspect)
+                if (modSpikes > 0 && m.playSpikesOver1Ms >= ModSpikeMinCount && (double)m.playSpikesOver1Ms / modSpikes >= ModSpikeShareSuspect)
                 {
+                    string of = sp.playStall > 0 ? $"{modSpikes} play spikes outside stalls" : $"{modSpikes} play spikes";
                     Add(list, "suspect", "mod-spikes:" + m.mod,
-                        $"{m.mod} spent more than 1 ms in {m.playSpikesOver1Ms} of {sp.play} play spikes ({F(100.0 * m.playSpikesOver1Ms / sp.play, 0)}%), up to {F(m.maxSpikeFrameMs, 1)} ms in a spike frame.");
+                        $"{m.mod} spent more than 1 ms in {m.playSpikesOver1Ms} of {of} ({F(100.0 * m.playSpikesOver1Ms / modSpikes, 0)}%), up to {F(m.maxSpikeFrameMs, 1)} ms in a spike frame.");
                 }
             }
             foreach (var m in r.mods)

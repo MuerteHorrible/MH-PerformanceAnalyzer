@@ -207,6 +207,12 @@ namespace MHPerformanceAnalyzer
 
         private static void Begin()
         {
+            if (Recording.IsRecording)
+            {
+                // Started from the card while the run waited (MH-498): leave that recording as the player's own.
+                Finish(false, "a recording was started while the run was waiting");
+                return;
+            }
             var selector = CameraSelector.shared;
             var fly = FlyCamera();
             if (selector == null || fly == null || path == null)
@@ -236,6 +242,10 @@ namespace MHPerformanceAnalyzer
             Recording.Start();
             if (!Recording.IsRecording)
             {
+                // The camera is already taken (MH-498): Loading makes Finish give it back, and the player's label returns.
+                Recording.Settings.sessionLabel = userLabel;
+                SessionRoute = null;
+                State = Phase.Loading;
                 Finish(false, "the recording did not start");
                 return;
             }
